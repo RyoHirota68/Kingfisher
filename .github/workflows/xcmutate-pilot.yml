@@ -30,16 +30,27 @@ jobs:
           tar -xzf "$name.tar.gz"
           "$name/xcmutate" --version
           echo "$PWD/$name" >> "$GITHUB_PATH"
-      - name: Mutation test with baseline
+      - name: Recheck against broader test selection before the change
         run: |
           out="$RUNNER_TEMP/reports"
-          src="Sources/Cache/Storage.swift"
-          xcmutate list --keys "$src" > "$out/list.txt"
-          head -12 "$out/list.txt"
-          selected=()
-          xcmutate run --project Kingfisher.xcodeproj --scheme Kingfisher --destination platform=macOS --only-testing KingfisherTests/StorageExpirationTests --max-mutants 20 \
-            --report json:"$out/result.json" --report html:"$out/result.html" \
-            "$src" 2>&1 | tee "$out/run.txt"
+          xcmutate run --project Kingfisher.xcodeproj --scheme Kingfisher --destination platform=macOS --only 'Sources/Cache/Storage.swift::StorageExpiration.isExpired::boundary::cdb90728b5ff6f2e' \
+            --report json:"$out/before.json" --report html:"$out/before.html" \
+            'Sources/Cache/Storage.swift' 2>&1 | tee "$out/before.txt"
+      - name: Apply test change and recheck
+        if: always()
+        run: |
+          git fetch --depth=1 origin f482e065c91efeac5085da2db6eb146668493a0b
+          git restore --source=FETCH_HEAD -- 'Tests/KingfisherTests/StorageExpirationTests.swift'
+          git diff --check
+          git diff --stat
+          out="$RUNNER_TEMP/reports"
+          xcmutate run --project Kingfisher.xcodeproj --scheme Kingfisher --destination platform=macOS --only-testing KingfisherTests/StorageExpirationTests --only 'Sources/Cache/Storage.swift::StorageExpiration.isExpired::boundary::cdb90728b5ff6f2e' \
+            --report json:"$out/after.json" --report html:"$out/after.html" \
+            'Sources/Cache/Storage.swift' 2>&1 | tee "$out/after.txt"
+      - name: Test suite
+        if: always()
+        run: |
+          xcodebuild test -project Kingfisher.xcodeproj -scheme Kingfisher -destination 'platform=macOS' -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/reports/tests.txt" | tail -25
       - uses: actions/upload-artifact@v6
         if: always()
         with:
