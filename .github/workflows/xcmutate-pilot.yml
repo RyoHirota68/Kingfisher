@@ -1,0 +1,66 @@
+name: xcmutate pilot
+on:
+  push:
+    branches: [experiment/zero-duration-storage-macos15]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'RyoHirota68/Kingfisher'
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Install xcmutate 0.20.0
+        run: |
+          git rev-parse HEAD
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          swift --version
+          cd "$RUNNER_TEMP"
+          mkdir -p reports
+          name=xcmutate-0.20.0-macos-universal
+          base=https://github.com/RyoHirota68/xcmutate/releases/download/v0.20.0
+          curl --retry 3 -fsSLO "$base/$name.tar.gz"
+          curl --retry 3 -fsSLO "$base/$name.tar.gz.sha256"
+          shasum -a 256 -c "$name.tar.gz.sha256"
+          tar -xzf "$name.tar.gz"
+          "$name/xcmutate" --version
+          echo "$PWD/$name" >> "$GITHUB_PATH"
+      - name: Select the two guards and the expiration boundary
+        run: |
+          sed -i '' '/guard !expiration.isExpired else { return }/s/$/ \/\/ mutation target/' Sources/Cache/{Disk,Memory}Storage.swift
+          sed -i '' '/timeInterval <= 0/s/$/ \/\/ mutation target/' Sources/Cache/Storage.swift
+          git diff --stat
+          xcmutate list --since HEAD --keys Sources/Cache/{Disk,Memory,}Storage.swift
+          git restore --source=b94cd76d4a77a5b062660c96515fde0b984f274d -- Tests/KingfisherTests/{Disk,Memory}StorageTests.swift
+      - name: Existing disk and memory tests
+        run: |
+          xcmutate run --since HEAD --project Kingfisher.xcodeproj --scheme Kingfisher --destination platform=macOS --only-testing KingfisherTests/DiskStorageTests --only-testing KingfisherTests/MemoryStorageTests --report json:"$RUNNER_TEMP/reports/before.json" Sources/Cache/{Disk,Memory,}Storage.swift
+      - name: Disk test alone
+        if: always()
+        run: |
+          git restore -- Tests/KingfisherTests/{Disk,Memory}StorageTests.swift
+          xcmutate run --since HEAD --project Kingfisher.xcodeproj --scheme Kingfisher --destination platform=macOS --only-testing KingfisherTests/DiskStorageTests/testStoreWithZeroExpirationDoesNotCacheValue --report json:"$RUNNER_TEMP/reports/Disk.json" Sources/Cache/{Disk,}Storage.swift
+      - name: Memory test alone
+        if: always()
+        run: |
+          git restore -- Tests/KingfisherTests/{Disk,Memory}StorageTests.swift
+          xcmutate run --since HEAD --project Kingfisher.xcodeproj --scheme Kingfisher --destination platform=macOS --only-testing KingfisherTests/MemoryStorageTests/testStoreWithZeroExpirationDoesNotCacheValue --report json:"$RUNNER_TEMP/reports/Memory.json" Sources/Cache/{Memory,}Storage.swift
+      - name: Test suite
+        if: always()
+        run: |
+          git restore -- Sources/Cache/{Disk,Memory,}Storage.swift Tests/KingfisherTests/{Disk,Memory}StorageTests.swift
+          xcodebuild test -project Kingfisher.xcodeproj -scheme Kingfisher -destination 'platform=macOS' -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/reports/tests.txt" | tail -25
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: xcmutate-results
+          path: ${{ runner.temp }}/reports
