@@ -183,6 +183,14 @@ class DiskStorageTests: XCTestCase {
         XCTAssertEqual(value, "1")
     }
 
+    func testStoreWithZeroExpirationDoesNotCacheValue() throws {
+        try storage.store(value: "1", forKey: "1", expiration: .seconds(0))
+
+        let fileURL = storage.cacheFileURL(forKey: "1")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(storage.isCached(forKey: "1"))
+    }
+
     func testStoreAndGetWhenInitialCacheScanFinishesAfterStore() {
         let fileManager = DelayedDirectoryScanFileManager()
         let config = DiskStorage.Config(name: "test-\(UUID().uuidString)", sizeLimit: 5, fileManager: fileManager)

@@ -71,6 +71,14 @@ class MemoryStorageTests: XCTestCase {
         XCTAssertEqual(storage.value(forKey: "1"), 1)
     }
 
+    func testStoreWithZeroExpirationDoesNotCacheValue() {
+        storage.store(value: 1, forKey: "1", expiration: .seconds(0))
+
+        XCTAssertTrue(storage.keys.isEmpty)
+        XCTAssertEqual(storage.totalCacheCost(), 0)
+        XCTAssertNil(storage.value(forKey: "1"))
+    }
+
     func testStoreValueOverwriting() {
         storage.store(value: 1, forKey: "1")
         XCTAssertEqual(storage.value(forKey: "1"), 1)
